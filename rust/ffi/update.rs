@@ -15,11 +15,10 @@ use lance::dataset::transaction::{Operation, Transaction, UpdateMode};
 use lance::dataset::{InsertBuilder, WriteMode, WriteParams};
 use lance::io::{ObjectStoreParams, StorageOptionsAccessor};
 use lance_arrow::RecordBatchExt;
-use lance_core::utils::deletion::DeletionVector;
 use lance_core::ROW_ID;
 use lance_table::format::RowIdMeta;
 use lance_table::rowids::{
-    read_row_ids, rechunk_sequences, write_row_ids, FragmentRowIdIndex, RowIdIndex, RowIdSequence,
+    rechunk_sequences, write_row_ids, RowIdIndex, RowIdSequence,
 };
 use roaring::RoaringTreemap;
 
@@ -426,20 +425,19 @@ fn rewrite_rows_update_transaction_inner(
             let sequences = rechunk_sequences(vec![sequence.clone()], fragment_sizes, false)
                 .map_err(|e| e.to_string())?;
             for (fragment, seq) in new_fragments.iter_mut().zip(sequences) {
-                fragment.row_id_meta = Some(RowIdMeta::Inline(write_row_ids(&seq)));
+                fragment.row_id_meta = Some(RowIdMeta::Inline(write_row_ids(&seq).into()));
             }
         }
 
         let row_addrs = match &captured_row_ids {
             CapturedRowIds::AddressStyle(addrs) => addrs.clone(),
             CapturedRowIds::SequenceStyle(sequence) => {
-                let row_id_index = build_row_id_index(dataset.as_ref())
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let row_id_index = stable_row_id_index(dataset.as_ref()).await?;
                 let mut addrs = RoaringTreemap::new();
                 for row_id in sequence.iter() {
                     let addr = row_id_index
                         .get(row_id)
+                        .map_err(|err| err.to_string())?
                         .ok_or_else(|| format!("row id missing from row id index: {row_id}"))?;
                     addrs.insert(u64::from(addr));
                 }
@@ -464,7 +462,8 @@ fn rewrite_rows_update_transaction_inner(
             updated_fragments,
             new_fragments,
             fields_modified: vec![],
-            merged_generations: Vec::new(),
+            compacted_sstables: Vec::new(),
+            mem_wal_dir_id: None,
             fields_for_preserving_frag_bitmap,
             update_mode: Some(UpdateMode::RewriteRows),
             inserted_rows_filter: None,
@@ -498,58 +497,13 @@ fn rewrite_rows_update_transaction_inner(
     Ok(())
 }
 
-pub(super) async fn build_row_id_index(dataset: &lance::Dataset) -> Result<RowIdIndex, String> {
-    if !dataset.manifest.uses_stable_row_ids() {
-        return Err("row id index requested for dataset without stable row ids".to_string());
-    }
-
-    let base = dataset.branch_location().path;
-    let object_store = dataset
-        .object_store(None)
+pub(super) async fn stable_row_id_index(
+    dataset: &lance::Dataset,
+) -> Result<Arc<RowIdIndex>, String> {
+    lance::dataset::rowids::get_row_id_index(dataset)
         .await
-        .map_err(|e| e.to_string())?;
-    let fragments = dataset.get_fragments();
-
-    let mut indices = Vec::with_capacity(dataset.manifest.fragments.len());
-    for fragment in dataset.manifest.fragments.iter() {
-        let row_id_meta = fragment
-            .row_id_meta
-            .as_ref()
-            .ok_or_else(|| "missing row id meta".to_string())?;
-        let row_id_bytes = match row_id_meta {
-            RowIdMeta::Inline(data) => data.clone(),
-            RowIdMeta::External(file) => {
-                let path = base.clone().join(file.path.as_str());
-                let range = file.offset as usize..(file.offset + file.size) as usize;
-                object_store
-                    .open(&path)
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .get_range(range)
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .to_vec()
-            }
-        };
-
-        let sequence = read_row_ids(&row_id_bytes).map_err(|e| e.to_string())?;
-        let deletion_vector = fragments
-            .iter()
-            .find(|f| f.id() as u32 == fragment.id as u32)
-            .ok_or_else(|| "fragment missing from dataset fragments".to_string())?
-            .get_deletion_vector()
-            .await
-            .map_err(|e| e.to_string())?
-            .unwrap_or_else(|| Arc::new(DeletionVector::default()));
-
-        indices.push(FragmentRowIdIndex {
-            fragment_id: fragment.id as u32,
-            row_id_sequence: Arc::new(sequence),
-            deletion_vector,
-        });
-    }
-
-    RowIdIndex::new(&indices).map_err(|e| e.to_string())
+        .map_err(|err| err.to_string())?
+        .ok_or_else(|| "row id index requested for dataset without stable row ids".to_string())
 }
 
 pub(super) async fn apply_deletions(

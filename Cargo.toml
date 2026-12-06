@@ -19,24 +19,24 @@ panic = "abort"
 [dependencies]
 
 # Lance and Arrow dependencies - using compatible versions
-lance = { version = "9.0.0", default-features = false, features = ["aws", "azure", "gcp", "oss", "huggingface"] }
-lance-arrow = "9.0.0"
-lance-core = "9.0.0"
-lance-index = "9.0.0"
-lance-linalg = "9.0.0"
-lance-namespace = "9.0.0"
-lance-namespace-impls = { version = "9.0.0", features = ["rest"] }
-lance-table = "9.0.0"
+lance = { version = "15.0.0", default-features = false, features = ["aws", "azure", "gcp", "oss", "huggingface"] }
+lance-arrow = "15.0.0"
+lance-core = "15.0.0"
+lance-index = "15.0.0"
+lance-linalg = "15.0.0"
+lance-namespace = "15.0.0"
+lance-namespace-impls = { version = "15.0.0", features = ["rest"] }
+lance-table = "15.0.0"
 
-arrow = { version = "58.0.0", features = ["ffi"] }
-arrow-array = "58.0.0"
-arrow-schema = "58.0.0"
+arrow = { version = "59.2.0", features = ["ffi"] }
+arrow-array = "59.2.0"
+arrow-schema = "59.2.0"
 
-datafusion = "54.0.0"
-datafusion-common = "54.0.0"
-datafusion-expr = "54.0.0"
-datafusion-functions = "54.0.0"
-datafusion-sql = "54.0.0"
+datafusion = "55.0.0"
+datafusion-common = "55.0.0"
+datafusion-expr = "55.0.0"
+datafusion-functions = "55.0.0"
+datafusion-sql = "55.0.0"
 
 anyhow = "1.0"
 async-trait = "0.1"
